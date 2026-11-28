@@ -25,9 +25,13 @@ import { mapPamphletFromRow } from '@/lib/storage/pamphlets';
 import { PamphletTheme, PamphletPageItem } from '@/lib/types/pamphlets';
 import { computeSpread, computeBookStageLayout } from '@/components/pamphlet/viewer/flipbook-view';
 import {
+  clampZoomPanOffset,
   computeBookEdgeThickness,
+  computeFlipbookStageDimensions,
   computeSoloCoverCloseGeometry,
+  resolveIsCompactMobileLandscape,
   resolveIsTwoPageSpread,
+  formatCompactPageCounter,
   formatFlipbookPageLabel,
 } from '@/lib/pamphlets/flip-geometry';
 
@@ -657,6 +661,156 @@ describe('E-Pamphlet — PDF Import Validation, Dimensions & Self-Hosted Worker'
     expect(fs.statSync(libAbsPath).size).toBeGreaterThan(100_000);
     expect(fs.existsSync(workerAbsPath)).toBe(true);
     expect(fs.statSync(workerAbsPath).size).toBeGreaterThan(100_000);
+  });
+});
+
+describe('E-Pamphlet — Mobile Landscape Side-Rail Readability & Touch Zoom Geometry', () => {
+  it('activates compact mobile landscape mode only on rotated phones (never desktop, tablet, or portrait)', () => {
+    // Rotated phones (landscape) -> true
+    expect(resolveIsCompactMobileLandscape({ viewportWidth: 667, viewportHeight: 375 })).toBe(true);
+    expect(resolveIsCompactMobileLandscape({ viewportWidth: 844, viewportHeight: 390 })).toBe(true);
+    expect(resolveIsCompactMobileLandscape({ viewportWidth: 915, viewportHeight: 412 })).toBe(true);
+    expect(resolveIsCompactMobileLandscape({ viewportWidth: 932, viewportHeight: 430 })).toBe(true);
+    expect(
+      resolveIsCompactMobileLandscape({ viewportWidth: 760, viewportHeight: 380, forceMobile: true })
+    ).toBe(true);
+
+    // Portrait phones, tablets, and desktops -> false
+    expect(resolveIsCompactMobileLandscape({ viewportWidth: 390, viewportHeight: 844 })).toBe(false);
+    expect(resolveIsCompactMobileLandscape({ viewportWidth: 375, viewportHeight: 667 })).toBe(false);
+    expect(resolveIsCompactMobileLandscape({ viewportWidth: 1024, viewportHeight: 768 })).toBe(false);
+    expect(resolveIsCompactMobileLandscape({ viewportWidth: 1280, viewportHeight: 800 })).toBe(false);
+    expect(resolveIsCompactMobileLandscape({ viewportWidth: 1280, viewportHeight: 440 })).toBe(false);
+    expect(
+      resolveIsCompactMobileLandscape({ viewportWidth: 380, viewportHeight: 760, forceMobile: true })
+    ).toBe(false);
+  });
+
+  it('maximizes 2-page spread height on rotated phones while maintaining clear side-rail margins', () => {
+    // iPhone 14 landscape (844x390), A4 Portrait PDF (0.707)
+    const iphone14 = computeFlipbookStageDimensions({
+      containerWidth: 844,
+      containerHeight: 390,
+      singlePageRatio: 0.707,
+      isTwoPageSpread: true,
+      isLandscapeDoc: false,
+      isCompactLandscape: true,
+    });
+    // Previously ~238px tall (with 57px header + 96px stage reserve); now ~364px tall (>50% taller!)
+    expect(iphone14.bookHeight).toBeGreaterThanOrEqual(360);
+    expect(iphone14.bookWidth).toBe(iphone14.pageWidth * 2);
+    expect((844 - iphone14.bookWidth) / 2).toBeGreaterThanOrEqual(60);
+
+    // iPhone SE landscape (667x375), A4 Portrait PDF (0.707)
+    const iphoneSE = computeFlipbookStageDimensions({
+      containerWidth: 667,
+      containerHeight: 375,
+      singlePageRatio: 0.707,
+      isTwoPageSpread: true,
+      isLandscapeDoc: false,
+      isCompactLandscape: true,
+    });
+    expect(iphoneSE.bookHeight).toBeGreaterThanOrEqual(345);
+    expect((667 - iphoneSE.bookWidth) / 2).toBeGreaterThanOrEqual(60);
+
+    // Landscape A4 PDF (1.414) on iPhone 14 landscape still clears 60px rails cleanly
+    const landscapeDoc = computeFlipbookStageDimensions({
+      containerWidth: 844,
+      containerHeight: 390,
+      singlePageRatio: 1.414,
+      isTwoPageSpread: true,
+      isLandscapeDoc: true,
+      isCompactLandscape: true,
+    });
+    expect(landscapeDoc.bookWidth).toBeLessThanOrEqual(844 - 120);
+    expect(landscapeDoc.bookHeight).toBeGreaterThanOrEqual(240);
+
+    // Desktop & mobile portrait preserve standard chrome padding
+    const desktop = computeFlipbookStageDimensions({
+      containerWidth: 1280,
+      containerHeight: 743,
+      singlePageRatio: 0.707,
+      isTwoPageSpread: true,
+      isLandscapeDoc: false,
+      isCompactLandscape: false,
+    });
+    expect(desktop.padBottom).toBe(88);
+    expect(desktop.bookHeight).toBeLessThanOrEqual(640);
+
+    const mobilePortrait = computeFlipbookStageDimensions({
+      containerWidth: 390,
+      containerHeight: 787,
+      singlePageRatio: 0.707,
+      isTwoPageSpread: false,
+      isLandscapeDoc: false,
+      isCompactLandscape: false,
+    });
+    expect(mobilePortrait.isMobileSinglePage).toBe(true);
+    expect(mobilePortrait.bookWidth).toBe(370);
+  });
+
+  it('clamps zoomed pan offsets cleanly with side-rail safe insets and resets at 100%', () => {
+    // At 100% zoom, pan always resets to origin
+    expect(
+      clampZoomPanOffset({
+        panX: 150,
+        panY: -80,
+        contentWidth: 516,
+        contentHeight: 364,
+        viewportWidth: 844,
+        viewportHeight: 390,
+        zoom: 1,
+        safeInsetX: 60,
+        safeInsetY: 12,
+      })
+    ).toEqual({ x: 0, y: 0 });
+
+    // At 200% zoom on 844x390 (usable 724x366, scaled 1032x728 -> maxX=154, maxY=181)
+    const clampedPos = clampZoomPanOffset({
+      panX: 999,
+      panY: -999,
+      contentWidth: 516,
+      contentHeight: 364,
+      viewportWidth: 844,
+      viewportHeight: 390,
+      zoom: 2,
+      safeInsetX: 60,
+      safeInsetY: 12,
+    });
+    expect(clampedPos.x).toBe(154);
+    expect(clampedPos.y).toBe(-181);
+
+    // Within bounds passes through unchanged
+    const inBounds = clampZoomPanOffset({
+      panX: -40,
+      panY: 55,
+      contentWidth: 516,
+      contentHeight: 364,
+      viewportWidth: 844,
+      viewportHeight: 390,
+      zoom: 2,
+      safeInsetX: 60,
+      safeInsetY: 12,
+    });
+    expect(inBounds).toEqual({ x: -40, y: 55 });
+  });
+
+  it('splits flipbook page indicators into compact stacked counters for side-rail badges', () => {
+    expect(
+      formatCompactPageCounter({ currentPage: 1, totalPages: 4, isTwoPageSpread: true })
+    ).toEqual({ primary: '1', total: '4' });
+    expect(
+      formatCompactPageCounter({ currentPage: 2, totalPages: 4, isTwoPageSpread: true })
+    ).toEqual({ primary: '2-3', total: '4' });
+    expect(
+      formatCompactPageCounter({ currentPage: 4, totalPages: 4, isTwoPageSpread: true })
+    ).toEqual({ primary: '4', total: '4' });
+    expect(
+      formatCompactPageCounter({ currentPage: 1, totalPages: 2, isTwoPageSpread: true })
+    ).toEqual({ primary: '1-2', total: '2' });
+    expect(
+      formatCompactPageCounter({ currentPage: 3, totalPages: 6, isTwoPageSpread: false })
+    ).toEqual({ primary: '3', total: '6' });
   });
 });
 

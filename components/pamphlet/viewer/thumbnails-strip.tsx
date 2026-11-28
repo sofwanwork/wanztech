@@ -12,6 +12,7 @@ interface ThumbnailsStripProps {
   currentPage: number;
   theme: PamphletTheme;
   orientation?: PamphletOrientation;
+  isCompactLandscape?: boolean;
   isOpen: boolean;
   onClose: () => void;
   onSelectPage: (pageNumber: number) => void;
@@ -22,6 +23,7 @@ export function ThumbnailsStrip({
   currentPage,
   theme,
   orientation,
+  isCompactLandscape = false,
   isOpen,
   onClose,
   onSelectPage,
@@ -36,7 +38,10 @@ export function ThumbnailsStrip({
     <aside
       aria-label="Page Thumbnails"
       className={cn(
-        'absolute bottom-20 left-1/2 -translate-x-1/2 z-40 w-[94%] max-w-4xl max-h-[calc(100%-7rem)] rounded-lg border shadow-lg backdrop-blur-md p-3 sm:p-4 flex flex-col gap-2 transition-all animate-in fade-in zoom-in-95 duration-200',
+        'absolute left-1/2 -translate-x-1/2 z-40 rounded-lg border shadow-lg backdrop-blur-md flex flex-col gap-2 transition-all animate-in fade-in zoom-in-95 duration-200',
+        isCompactLandscape
+          ? 'bottom-3 w-[calc(100%-7.5rem)] max-w-2xl max-h-[calc(100%-1.5rem)] p-2.5'
+          : 'bottom-20 w-[94%] max-w-4xl max-h-[calc(100%-7rem)] p-3 sm:p-4',
         themeObj.toolbarBg
       )}
     >
@@ -62,7 +67,12 @@ export function ThumbnailsStrip({
       </div>
 
       {/* Horizontal Scrollable Thumbnails List */}
-      <div className="flex items-start gap-3 overflow-x-auto overflow-y-hidden pt-3.5 pb-3 px-2.5 scrollbar-thin scrollbar-thumb-current/20">
+      <div
+        className={cn(
+          'flex items-start gap-3 overflow-x-auto overflow-y-hidden scrollbar-thin scrollbar-thumb-current/20',
+          isCompactLandscape ? 'pt-2.5 pb-2 px-2' : 'pt-3.5 pb-3 px-2.5'
+        )}
+      >
         {pages.map((page) => {
           const isActive = page.pageNumber === currentPage;
           return (
@@ -80,7 +90,13 @@ export function ThumbnailsStrip({
               <div
                 className={cn(
                   'relative rounded-md overflow-hidden border-2 shadow-xs bg-black/10 transition-colors',
-                  isLandscape ? 'w-24 sm:w-28 aspect-[1.414/1]' : 'w-20 sm:w-24 aspect-[1/1.414]',
+                  isCompactLandscape
+                    ? isLandscape
+                      ? 'w-24 aspect-[1.414/1]'
+                      : 'w-16 aspect-[1/1.414]'
+                    : isLandscape
+                      ? 'w-24 sm:w-28 aspect-[1.414/1]'
+                      : 'w-20 sm:w-24 aspect-[1/1.414]',
                   isActive
                     ? 'border-primary ring-2 ring-primary/40 shadow-sm'
                     : 'border-current/20 hover:border-primary/60'

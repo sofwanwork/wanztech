@@ -1,5 +1,32 @@
 # Project Memory
 
+## Pembaikan Kebolehbacaan Mobile Landscape & Zum Sentuhan 3D Flipbook (`PamphletViewer`) - 2026-11-29
+
+- **Punca Isu & Laporan Pengguna**:
+  - Pengguna menghantar tangkapan skrin pemapar E-Pamphlet (`test`, 4 halaman PDF A4) pada telefon dalam orientasi melintang (*landscape*) dan melaporkan: *"kalau mobile phone, bila rotate jadi kecil utk dibaca"*.
+  - Pada telefon melintang (`667×375`, `844×390`, `915×412`), bar pengepala atas (~`57px`) dan zon bar navigasi bawah (`96px`) mengambil ~`40%` ketinggian skrin sehingga buku mengecil kepada ~`222px–238px` tinggi sambil meninggalkan ruang kiri/kanan luas tidak digunakan. Selain itu, butang zum disembunyikan di bawah `1024px`, *pinch-to-zoom* disekat oleh `touch-action: none` tanpa pengendali sentuhan, dan *panning* hanya menyokong tetikus.
+- **Tindakan Pembaikan**:
+  1. `lib/pamphlets/flip-geometry.ts`:
+     - Menambah `resolveIsCompactMobileLandscape`, `computeFlipbookStageDimensions`, `clampZoomPanOffset`, dan `formatCompactPageCounter`.
+  2. `components/pamphlet/viewer/index.tsx` & `components/pamphlet/viewer/toolbar.tsx`:
+     - Menukar ketinggian kontena kepada `h-screen supports-[height:100dvh]:h-[100dvh]`, menambah penjejakan orientasi yang lebih tepat (berserta *reset* zum automatik bila bertukar orientasi), dan menaikkan langkah zum ke `25%` sehingga `300%`.
+     - Pada telefon melintang kompak (`isCompactLandscape`), memindahkan kawalan atas/bawah ke **rel sisi terapung** (`left-2.5` / `right-2.5`: Info Tajuk, Penunjuk Halaman/Thumbnail, Tindakan/Mod/Kongsi/Skrin Penuh, dan Zum `+ / % / -`) supaya buku memenuhi ~`93%` tinggi skrin dengan sifar pertindihan.
+     - Pada telefon menegak (*portrait*), menambah butang zum `-` / `+` ringkas pada bar navigasi bawah.
+  3. `components/pamphlet/viewer/flipbook-view.tsx`:
+     - Menggunakan `computeFlipbookStageDimensions` (meningkatkan tinggi buku melintang dari ~`222–238px` kepada `349–364px` — ~`2.3×–2.5×` lebih besar luasnya) dan menyelaraskan butang `<` / `>` sejajar dengan rel sisi (`left-2.5` / `right-2.5`, `h-9 w-9`).
+     - Melaksanakan **pinch-to-zoom 2-jari** (fasa *capture* agar tidak bertembung dengan `StPageFlip`), **double-tap / double-click zum `200%` ke titik/halaman disentuh**, *trackpad pinch* (`ctrl+wheel`), serta **1-finger touch pan & mouse pan** yang diapit kemas melalui `clampZoomPanOffset`.
+  4. `components/pamphlet/viewer/slider-view.tsx` & `components/pamphlet/viewer/thumbnails-strip.tsx`:
+     - Menyelaraskan dimensi pentas `SliderView` dan laci `ThumbnailsStrip` supaya bebas pertindihan dengan rel sisi dalam mod telefon melintang.
+  5. `tests/pamphlet.test.ts`:
+     - Menambah 4 ujian unit bagi `resolveIsCompactMobileLandscape`, `computeFlipbookStageDimensions`, `clampZoomPanOffset`, dan `formatCompactPageCounter` (41/41 lulus dalam `tests/pamphlet.test.ts`).
+- **Status Ujian & Pengesahan**:
+  - `npm run typecheck`: 0 ralat (`tsc --noEmit`).
+  - `npm run lint`: 0 ralat (`eslint .`).
+  - `npm test`: 546/546 lulus merentas 53 fail suite (`vitest run`).
+  - `npm run build`: Binaan produksi Next.js 16.2.6 Turbopack berjaya sepenuhnya (36 halaman statik + semua laluan dinamik).
+  - Pengesahan pelayar Chrome sebenar (`http://localhost:3005/flipbook`, `0` ralat konsol): `844×390` (`486×364`, zum `200%` aktif, laci `Page List` kemas), `667×375` (`466×349`, sifar pertindihan rel sisi), `390×844` (`370×555` + kawalan zum bawah), dan `1280×800` (`774×580`, tiada regresi).
+
+
 ## Penyelarasan Saiz Butang Pengepala E-Pamphlet Builder (`PamphletBuilderClient`) - 2026-11-24
 
 - **Punca Isu & Laporan Pengguna**:
@@ -10,6 +37,9 @@
 - **Status Ujian & Pengesahan**:
   - `npm run typecheck`: 0 ralat (`tsc --noEmit`).
   - `npm run lint`: 0 ralat (`eslint .`).
+  - `npm test`: 542/542 lulus merentas 53 fail suite (`vitest run`).
+  - `npm run build`: Binaan produksi Next.js 16.2.6 Turbopack berjaya sepenuhnya (36 halaman statik + semua laluan dinamik).
+- **Vercel Production Deployment (2026-11-24)**: Deployment `dpl_417U7uWYbdUZseHwmrqAtKSuuF6E` pushed live to `https://www.klikform.com` (`https://klikform-42ofizeej-sofwan-jailanis-projects.vercel.app`). Commit `8f06099` active on `origin/master`. Live asset check: `/pdf.min.mjs` & `/pdf.worker.min.mjs` return `200 OK` (`application/javascript; charset=utf-8`).
 
 
 ## Penyelesaian Slug Unik Automatik E-Pamphlet (`createPamphlet` & `updatePamphlet`) - 2026-11-24

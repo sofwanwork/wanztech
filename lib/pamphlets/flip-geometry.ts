@@ -274,3 +274,194 @@ export function computeBookEdgeThickness(params: {
     maxThickness,
   };
 }
+
+/**
+ * Detects compact mobile landscape viewports (rotated phones where height is short
+ * and width is below desktop breakpoints) so the viewer can reclaim vertical chrome
+ * by shifting controls into sleek floating side rails.
+ */
+export function resolveIsCompactMobileLandscape(params: {
+  viewportWidth: number;
+  viewportHeight: number;
+  forceMobile?: boolean;
+}): boolean {
+  const { viewportWidth, viewportHeight, forceMobile = false } = params;
+  if (viewportWidth <= 0 || viewportHeight <= 0) return false;
+  if (viewportWidth <= viewportHeight) return false;
+  return viewportHeight <= 500 && (forceMobile || viewportWidth < 1024);
+}
+
+export interface FlipbookStageDimensions {
+  bookWidth: number;
+  bookHeight: number;
+  pageWidth: number;
+  padTop: number;
+  padBottom: number;
+  padX: number;
+  verticalBreathingRoom: number;
+  isVeryCompactHeight: boolean;
+  isMobileSinglePage: boolean;
+}
+
+/**
+ * Computes responsive 3D flipbook stage padding and page dimensions across Desktop,
+ * Mobile Portrait, and Compact Mobile Landscape viewports.
+ *
+ * On rotated phones (`isCompactLandscape`), top/bottom chrome moves into floating
+ * side rails (`padX = 60px`), reclaiming vertical height so pages render ~2.2x–2.5x
+ * larger in area with zero toolbar overlap.
+ */
+export function computeFlipbookStageDimensions(params: {
+  containerWidth: number;
+  containerHeight: number;
+  singlePageRatio: number;
+  isTwoPageSpread: boolean;
+  isLandscapeDoc: boolean;
+  isCompactLandscape?: boolean;
+}): FlipbookStageDimensions {
+  const {
+    containerWidth,
+    containerHeight,
+    singlePageRatio,
+    isTwoPageSpread,
+    isLandscapeDoc,
+    isCompactLandscape = false,
+  } = params;
+
+  const safeRatio =
+    Number.isFinite(singlePageRatio) && singlePageRatio > 0.1
+      ? singlePageRatio
+      : isLandscapeDoc
+        ? 1.414
+        : 0.707;
+
+  const isVeryCompactHeight = !isCompactLandscape && containerHeight < 450;
+  const isMobileSinglePage = !isTwoPageSpread && !isVeryCompactHeight && !isCompactLandscape;
+
+  const padTop = isCompactLandscape ? 8 : isVeryCompactHeight ? 8 : isMobileSinglePage ? 12 : 20;
+  const padBottom = isCompactLandscape
+    ? 14
+    : isVeryCompactHeight
+      ? 68
+      : isMobileSinglePage
+        ? 72
+        : 88;
+  const padX = isCompactLandscape ? 60 : isVeryCompactHeight ? 16 : isMobileSinglePage ? 10 : 24;
+  const verticalBreathingRoom = isCompactLandscape
+    ? 4
+    : isVeryCompactHeight
+      ? 20
+      : isMobileSinglePage
+        ? 16
+        : 36;
+
+  let bookWidth: number;
+  let bookHeight: number;
+
+  if (isTwoPageSpread) {
+    const availW = Math.max(220, containerWidth - padX * 2);
+    const availH = Math.max(130, containerHeight - padTop - padBottom - verticalBreathingRoom);
+    const spreadRatio = safeRatio * 2;
+    const maxHeightCap = isCompactLandscape ? availH : isLandscapeDoc ? 580 : 640;
+    let targetH = Math.min(availH, maxHeightCap);
+    let targetW = targetH * spreadRatio;
+
+    const widthBudget = isCompactLandscape ? availW : availW * 0.98;
+    if (targetW > widthBudget) {
+      targetW = widthBudget;
+      targetH = targetW / spreadRatio;
+    }
+    bookWidth = Math.round(targetW);
+    bookHeight = Math.round(targetH);
+  } else {
+    const availW = Math.max(220, containerWidth - padX * 2);
+    const availH = Math.max(160, containerHeight - padTop - padBottom - verticalBreathingRoom);
+    const maxHeightCap = isCompactLandscape ? availH : isLandscapeDoc ? 560 : 680;
+    let targetH = Math.min(availH, maxHeightCap);
+    let targetW = targetH * safeRatio;
+
+    if (targetW > availW) {
+      targetW = availW;
+      targetH = targetW / safeRatio;
+    }
+    bookWidth = Math.round(targetW);
+    bookHeight = Math.round(targetH);
+  }
+
+  const pageWidth = isTwoPageSpread ? Math.round(bookWidth / 2) : bookWidth;
+  if (isTwoPageSpread) {
+    bookWidth = pageWidth * 2;
+  }
+
+  return {
+    bookWidth,
+    bookHeight,
+    pageWidth,
+    padTop,
+    padBottom,
+    padX,
+    verticalBreathingRoom,
+    isVeryCompactHeight,
+    isMobileSinglePage,
+  };
+}
+
+/**
+ * Clamps zoom pan coordinates so zoomed pages remain reachable across their full edges
+ * (accounting for optional floating side/bottom rail insets) without drifting off-screen.
+ */
+export function clampZoomPanOffset(params: {
+  panX: number;
+  panY: number;
+  contentWidth: number;
+  contentHeight: number;
+  viewportWidth: number;
+  viewportHeight: number;
+  zoom: number;
+  safeInsetX?: number;
+  safeInsetY?: number;
+}): { x: number; y: number } {
+  const {
+    panX,
+    panY,
+    contentWidth,
+    contentHeight,
+    viewportWidth,
+    viewportHeight,
+    zoom,
+    safeInsetX = 0,
+    safeInsetY = 0,
+  } = params;
+
+  if (!Number.isFinite(zoom) || zoom <= 1.001) {
+    return { x: 0, y: 0 };
+  }
+
+  const usableW = Math.max(80, viewportWidth - safeInsetX * 2);
+  const usableH = Math.max(80, viewportHeight - safeInsetY * 2);
+
+  const maxX = Math.max(0, Math.ceil((contentWidth * zoom - usableW) / 2));
+  const maxY = Math.max(0, Math.ceil((contentHeight * zoom - usableH) / 2));
+
+  return {
+    x: Math.round(clamp(Number.isFinite(panX) ? panX : 0, -maxX, maxX)),
+    y: Math.round(clamp(Number.isFinite(panY) ? panY : 0, -maxY, maxY)),
+  };
+}
+
+/**
+ * Splits a flipbook page indicator into stacked primary + total strings (e.g. `2-3` & `4`)
+ * for compact mobile landscape side-rail badges.
+ */
+export function formatCompactPageCounter(params: {
+  currentPage: number;
+  totalPages: number;
+  isTwoPageSpread: boolean;
+}): { primary: string; total: string } {
+  const label = formatFlipbookPageLabel(params);
+  const parts = label.split('/').map((part) => part.trim());
+  return {
+    primary: parts[0] || String(params.currentPage),
+    total: parts[1] || String(Math.max(1, params.totalPages)),
+  };
+}

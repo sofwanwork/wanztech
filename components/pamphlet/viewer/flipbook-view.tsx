@@ -5,8 +5,11 @@ import { ChevronLeft, ChevronRight } from 'lucide-react';
 import type { SizeType } from 'page-flip';
 import { PamphletPageItem, PamphletOrientation } from '@/lib/types/pamphlets';
 import {
+  clampZoomPanOffset,
   computeBookEdgeThickness,
+  computeFlipbookStageDimensions,
   computeSoloCoverCloseGeometry,
+  resolveIsCompactMobileLandscape,
   resolveIsTwoPageSpread,
   type BookEdgeThickness,
   type FlipPoint,
@@ -25,6 +28,7 @@ export interface FlipbookViewProps {
   zoom: number;
   orientation?: PamphletOrientation;
   isTwoPageSpread?: boolean;
+  isCompactLandscape?: boolean;
   forceMobile?: boolean;
   onPrevPage: () => void;
   onNextPage: () => void;
@@ -169,6 +173,7 @@ export const FlipbookView = React.forwardRef<FlipbookViewRef, FlipbookViewProps>
       zoom,
       orientation,
       isTwoPageSpread: isTwoPageSpreadProp,
+      isCompactLandscape: isCompactLandscapeProp,
       forceMobile = false,
       soundEnabled = false,
       onPrevPage,
@@ -199,12 +204,17 @@ export const FlipbookView = React.forwardRef<FlipbookViewRef, FlipbookViewProps>
     const [isMounted, setIsMounted] = React.useState(false);
     const [detectedRatio, setDetectedRatio] = React.useState<number | null>(null);
 
-    // Pan & Drag state when zoomed in
+    // Pan & Drag + Pinch Zoom state
     const [panOffset, setPanOffset] = React.useState<{ x: number; y: number }>({ x: 0, y: 0 });
+    const [isPanGestureActive, setIsPanGestureActive] = React.useState(false);
     const isPanDraggingRef = React.useRef(false);
+    const isPinchingRef = React.useRef(false);
     const panDragStartRef = React.useRef<{ x: number; y: number }>({ x: 0, y: 0 });
     const panOffsetStartRef = React.useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+    const mouseDidDragRef = React.useRef(false);
     const lastClickTimeRef = React.useRef<number>(0);
+    const lastTouchTapRef = React.useRef<{ x: number; y: number; time: number } | null>(null);
+    const lastTouchHandledAtRef = React.useRef<number>(0);
 
     const totalPages = pages.length;
 
@@ -232,7 +242,7 @@ export const FlipbookView = React.forwardRef<FlipbookViewRef, FlipbookViewProps>
     const defaultPageRatio = isLandscape ? 1.414 : 0.707;
     const singlePageRatio = detectedRatio || pages[0]?.aspectRatio || defaultPageRatio;
 
-    // Determine two-page spread status (single source of truth from parent or viewport geometry)
+    // Determine two-page spread & compact mobile landscape status
     const isTwoPageSpread =
       isTwoPageSpreadProp ??
       resolveIsTwoPageSpread({
@@ -242,56 +252,30 @@ export const FlipbookView = React.forwardRef<FlipbookViewRef, FlipbookViewProps>
         forceMobile,
       });
 
-    const isVeryCompactHeight = containerDimensions.height < 450;
-    const isMobileSinglePage = !isTwoPageSpread && !isVeryCompactHeight;
-    const stagePadTop = isVeryCompactHeight ? 8 : isMobileSinglePage ? 12 : 20;
-    const stagePadBottom = isVeryCompactHeight ? 68 : isMobileSinglePage ? 72 : 88;
-    const verticalBreathingRoom = isVeryCompactHeight ? 20 : isMobileSinglePage ? 16 : 36;
+    const isCompactLandscape =
+      isCompactLandscapeProp ??
+      resolveIsCompactMobileLandscape({
+        viewportWidth: containerDimensions.width,
+        viewportHeight: containerDimensions.height,
+        forceMobile,
+      });
 
-    // Calculate dimensions (explicitly reserves bottom floating toolbar zone + breathing room)
-    let bookWidth: number;
-    let bookHeight: number;
-
-    if (isTwoPageSpread) {
-      const availW = Math.max(
-        240,
-        containerDimensions.width - (isVeryCompactHeight ? 32 : 48)
-      );
-      const availH = Math.max(
-        130,
-        containerDimensions.height - stagePadTop - stagePadBottom - verticalBreathingRoom
-      );
-      const spreadRatio = singlePageRatio * 2;
-      let targetH = Math.min(availH, isLandscape ? 580 : 640);
-      let targetW = targetH * spreadRatio;
-
-      if (targetW > availW * 0.98) {
-        targetW = availW * 0.98;
-        targetH = targetW / spreadRatio;
-      }
-      bookWidth = Math.round(targetW);
-      bookHeight = Math.round(targetH);
-    } else {
-      const availW = Math.max(240, containerDimensions.width - (isMobileSinglePage ? 20 : 24));
-      const availH = Math.max(
-        160,
-        containerDimensions.height - stagePadTop - stagePadBottom - verticalBreathingRoom
-      );
-      let targetH = Math.min(availH, isLandscape ? 560 : 680);
-      let targetW = targetH * singlePageRatio;
-
-      if (targetW > availW) {
-        targetW = availW;
-        targetH = targetW / singlePageRatio;
-      }
-      bookWidth = Math.round(targetW);
-      bookHeight = Math.round(targetH);
-    }
-
-    const pageWidth = isTwoPageSpread ? Math.round(bookWidth / 2) : bookWidth;
-    if (isTwoPageSpread) {
-      bookWidth = pageWidth * 2;
-    }
+    // Calculate responsive stage dimensions (reclaims vertical chrome via side rails in mobile landscape)
+    const stageDims = computeFlipbookStageDimensions({
+      containerWidth: containerDimensions.width,
+      containerHeight: containerDimensions.height,
+      singlePageRatio,
+      isTwoPageSpread,
+      isLandscapeDoc: Boolean(isLandscape),
+      isCompactLandscape,
+    });
+    const {
+      bookWidth,
+      bookHeight,
+      pageWidth,
+      isVeryCompactHeight,
+      isMobileSinglePage,
+    } = stageDims;
 
     const stageLayout = computeBookStageLayout({
       isTwoPageSpread,
@@ -797,43 +781,347 @@ export const FlipbookView = React.forwardRef<FlipbookViewRef, FlipbookViewProps>
       [onNextPage, onPrevPage]
     );
 
-    // Double tap/click detection for quick zoom toggling
-    const handleDoubleTapOrClick = React.useCallback(() => {
-      const now = Date.now();
-      if (now - lastClickTimeRef.current < 320) {
-        if (zoom > 1.05) {
-          if (onZoomChange) onZoomChange(1.0);
-          setPanOffset({ x: 0, y: 0 });
-        } else {
-          if (onZoomChange) onZoomChange(1.85);
-        }
-        lastClickTimeRef.current = 0;
-        return true;
+    const visibleBookWidth = stageLayout.isCoverSolo ? pageWidth : bookWidth;
+    const safeInsetX = isCompactLandscape ? 60 : 12;
+    const safeInsetY = isCompactLandscape ? 12 : 44;
+
+    const clampPan = React.useCallback(
+      (panX: number, panY: number, nextZoom: number = zoom) =>
+        clampZoomPanOffset({
+          panX,
+          panY,
+          contentWidth: visibleBookWidth,
+          contentHeight: bookHeight,
+          viewportWidth: containerDimensions.width,
+          viewportHeight: containerDimensions.height,
+          zoom: nextZoom,
+          safeInsetX,
+          safeInsetY,
+        }),
+      [
+        visibleBookWidth,
+        bookHeight,
+        containerDimensions.width,
+        containerDimensions.height,
+        zoom,
+        safeInsetX,
+        safeInsetY,
+      ]
+    );
+
+    const zoomRef = React.useRef(zoom);
+    zoomRef.current = zoom;
+
+    const panOffsetRef = React.useRef(panOffset);
+    panOffsetRef.current = panOffset;
+
+    const onZoomChangeRef = React.useRef(onZoomChange);
+    onZoomChangeRef.current = onZoomChange;
+
+    const clampPanRef = React.useRef(clampPan);
+    clampPanRef.current = clampPan;
+
+    // Keep panOffset cleanly reset at 100% and clamped when viewport/page/zoom changes
+    React.useEffect(() => {
+      setPanOffset((prev) => {
+        const next = clampPan(prev.x, prev.y, zoom);
+        if (next.x === prev.x && next.y === prev.y) return prev;
+        return next;
+      });
+    }, [clampPan, zoom]);
+
+    const isInteractiveControl = (target: EventTarget | null): boolean =>
+      target instanceof Element && Boolean(target.closest('button, a, [role="button"]'));
+
+    // Focal-point zoom toggle: double-tap/click zooms straight onto the tapped page at 200%,
+    // or resets back to 100% when already zoomed in.
+    const toggleFocalZoom = React.useCallback((clientX: number, clientY: number) => {
+      if (!onZoomChangeRef.current) return;
+      if (zoomRef.current > 1.05) {
+        onZoomChangeRef.current(1.0);
+        setPanOffset({ x: 0, y: 0 });
+        return;
       }
-      lastClickTimeRef.current = now;
-      return false;
-    }, [zoom, onZoomChange]);
+
+      const targetZoom = 2.0;
+      const el = containerRef.current;
+      let nextPan = { x: 0, y: 0 };
+      if (el) {
+        const rect = el.getBoundingClientRect();
+        const relX = clientX - (rect.left + rect.width / 2);
+        const relY = clientY - (rect.top + rect.height / 2);
+        nextPan = clampPanRef.current(-relX * targetZoom, -relY * targetZoom, targetZoom);
+      }
+      onZoomChangeRef.current(targetZoom);
+      setPanOffset(nextPan);
+    }, []);
+
+    // Native multi-touch pinch-to-zoom (2 fingers), 1-finger touch pan when zoomed,
+    // touch double-tap focal zoom, and trackpad pinch (ctrl+wheel).
+    React.useEffect(() => {
+      const containerEl = containerRef.current;
+      if (!containerEl) return;
+
+      let pinchStartDistance = 0;
+      let pinchStartZoom = 1;
+      let pinchStartPan = { x: 0, y: 0 };
+      let pinchStartMid = { x: 0, y: 0 };
+      let singleTouchStart: { x: number; y: number; time: number } | null = null;
+      let singleTouchMoved = false;
+
+      const getMidpointRel = (t1: Touch, t2: Touch) => {
+        const rect = containerEl.getBoundingClientRect();
+        return {
+          x: (t1.clientX + t2.clientX) / 2 - (rect.left + rect.width / 2),
+          y: (t1.clientY + t2.clientY) / 2 - (rect.top + rect.height / 2),
+        };
+      };
+
+      const handleTouchStart = (e: TouchEvent) => {
+        if (isInteractiveControl(e.target)) return;
+
+        if (e.touches.length === 2) {
+          e.preventDefault();
+          e.stopPropagation();
+          const [t1, t2] = [e.touches[0], e.touches[1]];
+          pinchStartDistance = Math.max(
+            10,
+            Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY)
+          );
+          pinchStartZoom = zoomRef.current;
+          pinchStartPan = panOffsetRef.current;
+          pinchStartMid = getMidpointRel(t1, t2);
+          isPinchingRef.current = true;
+          isPanDraggingRef.current = false;
+          singleTouchStart = null;
+          lastTouchTapRef.current = null;
+          setIsPanGestureActive(true);
+          return;
+        }
+
+        if (e.touches.length === 1) {
+          const touch = e.touches[0];
+          singleTouchStart = { x: touch.clientX, y: touch.clientY, time: Date.now() };
+          singleTouchMoved = false;
+
+          if (zoomRef.current > 1.001) {
+            isPanDraggingRef.current = true;
+            panDragStartRef.current = { x: touch.clientX, y: touch.clientY };
+            panOffsetStartRef.current = panOffsetRef.current;
+            setIsPanGestureActive(true);
+          }
+        }
+      };
+
+      const handleTouchMove = (e: TouchEvent) => {
+        if (isPinchingRef.current && e.touches.length >= 2) {
+          e.preventDefault();
+          e.stopPropagation();
+          const [t1, t2] = [e.touches[0], e.touches[1]];
+          const dist = Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
+          const nextZoom = Math.min(
+            3,
+            Math.max(1, +(pinchStartZoom * (dist / pinchStartDistance)).toFixed(2))
+          );
+          const currentMid = getMidpointRel(t1, t2);
+          const contentX = (pinchStartMid.x - pinchStartPan.x) / Math.max(0.5, pinchStartZoom);
+          const contentY = (pinchStartMid.y - pinchStartPan.y) / Math.max(0.5, pinchStartZoom);
+          const nextPan = clampPanRef.current(
+            currentMid.x - contentX * nextZoom,
+            currentMid.y - contentY * nextZoom,
+            nextZoom
+          );
+          zoomRef.current = nextZoom;
+          panOffsetRef.current = nextPan;
+          onZoomChangeRef.current?.(nextZoom);
+          setPanOffset(nextPan);
+          return;
+        }
+
+        if (isPanDraggingRef.current && e.touches.length === 1 && zoomRef.current > 1.001) {
+          e.preventDefault();
+          e.stopPropagation();
+          const touch = e.touches[0];
+          const dx = touch.clientX - panDragStartRef.current.x;
+          const dy = touch.clientY - panDragStartRef.current.y;
+          if (Math.hypot(dx, dy) > 6) {
+            singleTouchMoved = true;
+          }
+          const nextPan = clampPanRef.current(
+            panOffsetStartRef.current.x + dx,
+            panOffsetStartRef.current.y + dy,
+            zoomRef.current
+          );
+          panOffsetRef.current = nextPan;
+          setPanOffset(nextPan);
+          return;
+        }
+
+        if (e.touches.length === 1 && singleTouchStart) {
+          const touch = e.touches[0];
+          if (
+            Math.hypot(
+              touch.clientX - singleTouchStart.x,
+              touch.clientY - singleTouchStart.y
+            ) > 10
+          ) {
+            singleTouchMoved = true;
+          }
+        }
+      };
+
+      const handleTouchEnd = (e: TouchEvent) => {
+        if (isPinchingRef.current) {
+          if (e.touches.length < 2) {
+            isPinchingRef.current = false;
+            if (zoomRef.current <= 1.04) {
+              zoomRef.current = 1;
+              panOffsetRef.current = { x: 0, y: 0 };
+              onZoomChangeRef.current?.(1);
+              setPanOffset({ x: 0, y: 0 });
+              isPanDraggingRef.current = false;
+              setIsPanGestureActive(false);
+            } else if (e.touches.length === 1) {
+              // Seamless handoff from 2-finger pinch to 1-finger pan
+              const remaining = e.touches[0];
+              isPanDraggingRef.current = true;
+              panDragStartRef.current = { x: remaining.clientX, y: remaining.clientY };
+              panOffsetStartRef.current = panOffsetRef.current;
+            } else {
+              isPanDraggingRef.current = false;
+              setIsPanGestureActive(false);
+            }
+          }
+          return;
+        }
+
+        if (isPanDraggingRef.current && e.touches.length === 0) {
+          isPanDraggingRef.current = false;
+          setIsPanGestureActive(false);
+        }
+
+        // Quick single-finger double-tap focal zoom (ignore buttons and drags)
+        if (
+          e.type === 'touchend' &&
+          e.touches.length === 0 &&
+          e.changedTouches.length === 1 &&
+          singleTouchStart &&
+          !singleTouchMoved &&
+          !isInteractiveControl(e.target) &&
+          Date.now() - singleTouchStart.time < 260
+        ) {
+          const touch = e.changedTouches[0];
+          const now = Date.now();
+          const prevTap = lastTouchTapRef.current;
+          if (
+            prevTap &&
+            now - prevTap.time < 320 &&
+            Math.hypot(touch.clientX - prevTap.x, touch.clientY - prevTap.y) < 36
+          ) {
+            if (e.cancelable) e.preventDefault();
+            lastTouchTapRef.current = null;
+            lastTouchHandledAtRef.current = now;
+            toggleFocalZoom(touch.clientX, touch.clientY);
+          } else {
+            lastTouchTapRef.current = { x: touch.clientX, y: touch.clientY, time: now };
+          }
+        }
+
+        if (e.touches.length === 0) {
+          singleTouchStart = null;
+          singleTouchMoved = false;
+        }
+      };
+
+      const handleWheelZoom = (e: WheelEvent) => {
+        if (!e.ctrlKey || !onZoomChangeRef.current) return;
+        e.preventDefault();
+        const factor = Math.exp(-e.deltaY * 0.004);
+        const nextZoom = Math.min(3, Math.max(1, +(zoomRef.current * factor).toFixed(2)));
+        const nextPan = clampPanRef.current(
+          panOffsetRef.current.x,
+          panOffsetRef.current.y,
+          nextZoom
+        );
+        zoomRef.current = nextZoom;
+        panOffsetRef.current = nextPan;
+        onZoomChangeRef.current(nextZoom);
+        setPanOffset(nextPan);
+      };
+
+      containerEl.addEventListener('touchstart', handleTouchStart, {
+        passive: false,
+        capture: true,
+      });
+      containerEl.addEventListener('touchmove', handleTouchMove, {
+        passive: false,
+        capture: true,
+      });
+      containerEl.addEventListener('touchend', handleTouchEnd, {
+        passive: false,
+        capture: true,
+      });
+      containerEl.addEventListener('touchcancel', handleTouchEnd, {
+        passive: true,
+        capture: true,
+      });
+      containerEl.addEventListener('wheel', handleWheelZoom, { passive: false });
+
+      return () => {
+        containerEl.removeEventListener('touchstart', handleTouchStart, true);
+        containerEl.removeEventListener('touchmove', handleTouchMove, true);
+        containerEl.removeEventListener('touchend', handleTouchEnd, true);
+        containerEl.removeEventListener('touchcancel', handleTouchEnd, true);
+        containerEl.removeEventListener('wheel', handleWheelZoom);
+      };
+    }, [toggleFocalZoom]);
+
+    // Mouse double-click detection for quick focal zoom toggling
+    const handleDoubleTapOrClick = React.useCallback(
+      (e: React.MouseEvent) => {
+        if (Date.now() - lastTouchHandledAtRef.current < 450) return;
+        if (isInteractiveControl(e.target)) return;
+        if (mouseDidDragRef.current) {
+          mouseDidDragRef.current = false;
+          return;
+        }
+        const now = Date.now();
+        if (now - lastClickTimeRef.current < 320) {
+          toggleFocalZoom(e.clientX, e.clientY);
+          lastClickTimeRef.current = 0;
+          return;
+        }
+        lastClickTimeRef.current = now;
+      },
+      [toggleFocalZoom]
+    );
 
     // Zoom pan mouse handlers
     const handleMouseDownPan = (e: React.MouseEvent) => {
-      if (zoom <= 1.0) return;
+      if (zoom <= 1.001 || isInteractiveControl(e.target)) return;
       isPanDraggingRef.current = true;
+      mouseDidDragRef.current = false;
+      setIsPanGestureActive(true);
       panDragStartRef.current = { x: e.clientX, y: e.clientY };
       panOffsetStartRef.current = { ...panOffset };
     };
 
     const handleMouseMovePan = (e: React.MouseEvent) => {
-      if (!isPanDraggingRef.current || zoom <= 1.0) return;
+      if (!isPanDraggingRef.current || zoom <= 1.001) return;
       const dx = e.clientX - panDragStartRef.current.x;
       const dy = e.clientY - panDragStartRef.current.y;
-      setPanOffset({
-        x: panOffsetStartRef.current.x + dx,
-        y: panOffsetStartRef.current.y + dy,
-      });
+      if (Math.hypot(dx, dy) > 4) {
+        mouseDidDragRef.current = true;
+      }
+      setPanOffset(
+        clampPan(panOffsetStartRef.current.x + dx, panOffsetStartRef.current.y + dy, zoom)
+      );
     };
 
     const handleMouseUpPan = () => {
+      if (!isPanDraggingRef.current) return;
       isPanDraggingRef.current = false;
+      setIsPanGestureActive(false);
     };
 
     const isStaticTwoPagePair = isTwoPageSpread && totalPages === 2;
@@ -853,22 +1141,31 @@ export const FlipbookView = React.forwardRef<FlipbookViewRef, FlipbookViewProps>
         onMouseLeave={handleMouseUpPan}
         className={cn(
           'relative w-full h-full flex items-center justify-center select-none overflow-hidden',
-          isVeryCompactHeight
-            ? 'pt-2 pb-[68px] px-3'
-            : isMobileSinglePage
-              ? 'pt-3 pb-[72px] px-2.5'
-              : 'pt-5 pb-[88px] px-3 sm:px-4 md:px-6'
+          isCompactLandscape
+            ? 'pt-2 pb-3.5 px-[60px]'
+            : isVeryCompactHeight
+              ? 'pt-2 pb-[68px] px-3'
+              : isMobileSinglePage
+                ? 'pt-3 pb-[72px] px-2.5'
+                : 'pt-5 pb-[88px] px-3 sm:px-4 md:px-6'
         )}
         style={{
-          touchAction: zoom > 1 ? 'auto' : 'none',
+          touchAction: 'none',
         }}
       >
         {/* Subtle Zoom Pill when zoomed in */}
-        {zoom > 1.0 && (
-          <div className="absolute top-3 left-1/2 -translate-x-1/2 z-50 bg-black/85 backdrop-blur-md text-white px-3.5 py-1.5 rounded-md text-xs font-medium flex items-center gap-2 shadow-2xl border border-white/20 select-none pointer-events-auto">
-            <span>Zoom {Math.round(zoom * 100)}%</span>
+        {zoom > 1.01 && (
+          <div
+            className={cn(
+              'absolute left-1/2 -translate-x-1/2 z-50 bg-black/85 backdrop-blur-md text-white rounded-md font-medium flex items-center gap-2 shadow-2xl border border-white/20 select-none pointer-events-auto whitespace-nowrap',
+              isCompactLandscape
+                ? 'top-2 px-2.5 py-1 text-[11px]'
+                : 'top-3 px-3.5 py-1.5 text-xs'
+            )}
+          >
+            <span>{isCompactLandscape ? `${Math.round(zoom * 100)}%` : `Zoom ${Math.round(zoom * 100)}%`}</span>
             <span className="opacity-40">•</span>
-            <span className="opacity-80">Drag to pan</span>
+            <span className="opacity-80">{isCompactLandscape ? 'Drag to pan' : 'Drag to pan'}</span>
             <span className="opacity-40">•</span>
             <button
               type="button"
@@ -878,7 +1175,7 @@ export const FlipbookView = React.forwardRef<FlipbookViewRef, FlipbookViewProps>
               }}
               className="underline hover:text-primary transition-colors cursor-pointer"
             >
-              Reset (100%)
+              {isCompactLandscape ? 'Reset' : 'Reset (100%)'}
             </button>
           </div>
         )}
@@ -894,10 +1191,20 @@ export const FlipbookView = React.forwardRef<FlipbookViewRef, FlipbookViewProps>
                 onPrevPage();
               }
             }}
-            className="group flex absolute left-3 sm:left-6 z-40 h-10 w-10 md:h-11 md:w-11 rounded-full bg-slate-900/65 hover:bg-slate-900/90 text-white items-center justify-center backdrop-blur-md shadow-[0_8px_24px_rgba(0,0,0,0.28)] transition-all duration-200 hover:scale-105 active:scale-95 border border-white/20 cursor-pointer"
+            className={cn(
+              'group flex absolute z-40 rounded-full bg-slate-900/65 hover:bg-slate-900/90 text-white items-center justify-center backdrop-blur-md shadow-[0_8px_24px_rgba(0,0,0,0.28)] transition-all duration-200 hover:scale-105 active:scale-95 border border-white/20 cursor-pointer',
+              isCompactLandscape
+                ? 'left-2.5 h-9 w-9'
+                : 'left-3 sm:left-6 h-10 w-10 md:h-11 md:w-11'
+            )}
             title="Turn to Previous Page"
           >
-            <ChevronLeft className="h-5 w-5 transition-transform duration-200 group-hover:-translate-x-0.5" />
+            <ChevronLeft
+              className={cn(
+                'transition-transform duration-200 group-hover:-translate-x-0.5',
+                isCompactLandscape ? 'h-4 w-4' : 'h-5 w-5'
+              )}
+            />
           </button>
         )}
 
@@ -912,10 +1219,20 @@ export const FlipbookView = React.forwardRef<FlipbookViewRef, FlipbookViewProps>
                 onNextPage();
               }
             }}
-            className="group flex absolute right-3 sm:right-6 z-40 h-10 w-10 md:h-11 md:w-11 rounded-full bg-slate-900/65 hover:bg-slate-900/90 text-white items-center justify-center backdrop-blur-md shadow-[0_8px_24px_rgba(0,0,0,0.28)] transition-all duration-200 hover:scale-105 active:scale-95 border border-white/20 cursor-pointer"
+            className={cn(
+              'group flex absolute z-40 rounded-full bg-slate-900/65 hover:bg-slate-900/90 text-white items-center justify-center backdrop-blur-md shadow-[0_8px_24px_rgba(0,0,0,0.28)] transition-all duration-200 hover:scale-105 active:scale-95 border border-white/20 cursor-pointer',
+              isCompactLandscape
+                ? 'right-2.5 h-9 w-9'
+                : 'right-3 sm:right-6 h-10 w-10 md:h-11 md:w-11'
+            )}
             title="Turn to Next Page"
           >
-            <ChevronRight className="h-5 w-5 transition-transform duration-200 group-hover:translate-x-0.5" />
+            <ChevronRight
+              className={cn(
+                'transition-transform duration-200 group-hover:translate-x-0.5',
+                isCompactLandscape ? 'h-4 w-4' : 'h-5 w-5'
+              )}
+            />
           </button>
         )}
 
@@ -923,13 +1240,16 @@ export const FlipbookView = React.forwardRef<FlipbookViewRef, FlipbookViewProps>
         <div
           onClick={handleDoubleTapOrClick}
           className={cn(
-            'relative flex flex-col items-center justify-center transition-opacity duration-300',
+            'relative flex flex-col items-center justify-center',
             isMounted ? 'opacity-100' : 'opacity-0 pointer-events-none'
           )}
           style={{
             transform: `translate(${panOffset.x}px, ${panOffset.y}px) scale(${zoom})`,
             transformOrigin: 'center center',
-            cursor: zoom > 1 ? (isPanDraggingRef.current ? 'grabbing' : 'grab') : 'default',
+            transition: isPanGestureActive
+              ? 'none'
+              : 'transform 200ms cubic-bezier(0.22, 1, 0.36, 1), opacity 300ms ease',
+            cursor: zoom > 1.001 ? (isPanGestureActive ? 'grabbing' : 'grab') : 'default',
           }}
         >
           {/* Smoothly Centered Book Stage Wrapper */}

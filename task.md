@@ -1,3 +1,35 @@
+# Pembaikan Kebolehbacaan Mobile Landscape & Zum Sentuhan 3D Flipbook (`PamphletViewer`) ✅ SELESAI
+
+**Konteks & Laporan Pengguna**:
+- Pengguna berkongsi tangkapan skrin pemapar E-Pamphlet (`test`, 4 halaman PDF A4) pada telefon bimbit dalam orientasi melintang (*landscape*) dan melaporkan: *"kalau mobile phone, bila rotate jadi kecil utk dibaca"*.
+- **Punca Akar**:
+  1. Pada telefon melintang (`667×375`, `844×390`, `915×412`), bar pengepala atas (~`57px`) bersama zon padding/bar navigasi bawah (`96px`) memakan hampir `40%` ketinggian skrin, mengecilkan buku 2-halaman kepada hanya ~`222px–238px` tinggi (~`157px–168px` setiap halaman A4) sambil meninggalkan ruang kosong kiri/kanan yang luas tidak digunakan.
+  2. Butang zum (`+` / `100%` / `-`) disembunyikan sepenuhnya pada mudah alih (`width < 1024`), manakala *pinch-to-zoom* disekat (`touch-action: none` tanpa pengendali 2-jari) dan seret-gerak (*panning*) ketika dizum hanya menyokong tetikus (`onMouseDown/Move`), bukan sentuhan jari.
+  3. Kontena akar pemapar menggunakan `h-screen min-h-[100dvh]` berbanding `h-[100dvh]`, yang boleh melimpah melepasi bar alamat pelayar telefon melintang.
+
+### Pelan Tindakan Pelaksanaan
+- [x] 1. **Pembantu Geometri Responsif & Zum ([lib/pamphlets/flip-geometry.ts](file:///c:/Users/Sofwan/Desktop/klikform/lib/pamphlets/flip-geometry.ts))**:
+  - Tambah `resolveIsCompactMobileLandscape`, `computeFlipbookStageDimensions`, `clampZoomPanOffset`, dan `formatCompactPageCounter` sebagai sumber kebenaran tunggal yang tulen dan teruji.
+- [x] 2. **Rel Sisi Terapung Melintang & Kawalan Zum Mudah Alih ([components/pamphlet/viewer/index.tsx](file:///c:/Users/Sofwan/Desktop/klikform/components/pamphlet/viewer/index.tsx), [components/pamphlet/viewer/toolbar.tsx](file:///c:/Users/Sofwan/Desktop/klikform/components/pamphlet/viewer/toolbar.tsx))**:
+  - Tukar ketinggian kontena kepada `h-screen supports-[height:100dvh]:h-[100dvh]`, tingkatkan had zum hingga `300%` (langkah `25%`), dan jejak perubahan orientasi secara tepat dengan penetapan semula zum automatik apabila orientasi bertukar.
+  - Dalam mod telefon melintang kompak, pindahkan kawalan atas/bawah ke **rel sisi terapung** (`left-2.5` / `right-2.5`) pada ruang kosong kiri/kanan supaya buku memenuhi ~`93%` ketinggian skrin (`349px–364px` berbanding `222px–238px` sebelumnya; ~`2.3×–2.5×` lebih besar luasnya) dengan sifar pertindihan, lengkap dengan kawalan zum `+ / % / -`, penunjuk halaman, info tajuk, mod paparan, kongsi, dan skrin penuh.
+  - Dalam mod telefon menegak (*portrait*), tambah butang zum `-` / `+` ringkas pada bar bawah.
+- [x] 3. **Pentas Maksimum + Pinch-to-Zoom, Double-Tap Fokus & Touch Pan ([components/pamphlet/viewer/flipbook-view.tsx](file:///c:/Users/Sofwan/Desktop/klikform/components/pamphlet/viewer/flipbook-view.tsx))**:
+  - Gunakan `computeFlipbookStageDimensions` untuk memaksimumkan saiz buku pada telefon melintang sambil memelihara susun atur desktop dan telefon menegak.
+  - Tambah *pinch-to-zoom* 2-jari tulen (`100%–300%`), *double-tap* / *double-click* zum `200%` terus ke titik/halaman yang disentuh, sokongan *trackpad pinch* (`ctrl+wheel`), serta *1-finger touch pan* dan *mouse pan* yang diapit kemas melalui `clampZoomPanOffset`.
+- [x] 4. **Penyelarasan `SliderView` & `ThumbnailsStrip` ([components/pamphlet/viewer/slider-view.tsx](file:///c:/Users/Sofwan/Desktop/klikform/components/pamphlet/viewer/slider-view.tsx), [components/pamphlet/viewer/thumbnails-strip.tsx](file:///c:/Users/Sofwan/Desktop/klikform/components/pamphlet/viewer/thumbnails-strip.tsx))**:
+  - Selaraskan `SliderView` dan laci `ThumbnailsStrip` agar turut mengoptimumkan ruang dan tidak bertindih dengan rel sisi pada telefon melintang.
+- [x] 5. **Ujian Unit, Binaan & Pengesahan Visual ([tests/pamphlet.test.ts](file:///c:/Users/Sofwan/Desktop/klikform/tests/pamphlet.test.ts))**:
+  - Tambah 4 ujian unit baharu (`resolveIsCompactMobileLandscape`, `computeFlipbookStageDimensions`, `clampZoomPanOffset`, `formatCompactPageCounter`) — 41/41 lulus dalam `tests/pamphlet.test.ts`, 546/546 merentas 53 suite.
+  - Jalankan `npm run typecheck` (0 ralat), `npm run lint` (0 ralat), `npm test` (546/546 lulus), dan `npm run build` (berjaya).
+  - Pengesahan pelayar Chrome sebenar (`0` ralat konsol): `844×390` (`486×364`, zum `200%`, laci `Page List`), `667×375` (`466×349`, sifar pertindihan rel sisi), `390×844` (`370×555` + butang zum bawah), dan `1280×800` (`774×580`, tiada regresi).
+  - Kemas kini `task.md`, `lessons.md`, dan `memory.md`.
+
+### Seksyen Reviu
+- **Buku ~2.3×–2.5× Lebih Besar & Selesa Dibaca Apabila Telefon Dipusing Melintang**: Memindahkan bar pengepala atas dan bar navigasi bawah ke **rel sisi terapung** pada ruang kiri/kanan yang sebelum ini kosong membolehkan 3D Flipbook mengisi ~`93%` ketinggian skrin melintang (`364px` pada `844×390`, `349px` pada `667×375`) tanpa bertindih dengan mana-mana butang. Digabungkan dengan **pinch-to-zoom 2-jari**, **double-tap zum `200%` terus pada halaman yang disentuh**, **seret sentuhan 1-jari (touch pan)**, serta butang zum `+ / % / -` sehingga `300%` di telefon melintang dan menegak, dokumen PDF padat kini jelas dan mudah dibaca pada semua orientasi telefon.
+
+---
+
 # Penyelesaian Slug Unik Automatik E-Pamphlet (`createPamphlet` & `updatePamphlet`) ✅ SELESAI
 
 **Konteks & Permintaan Pengguna**:

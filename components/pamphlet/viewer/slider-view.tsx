@@ -11,6 +11,7 @@ export interface SliderViewProps {
   currentPage: number;
   zoom: number;
   orientation?: PamphletOrientation;
+  isCompactLandscape?: boolean;
   forceMobile?: boolean;
   onPrevPage: () => void;
   onNextPage: () => void;
@@ -24,6 +25,7 @@ export function SliderView({
   currentPage,
   zoom,
   orientation,
+  isCompactLandscape = false,
   forceMobile = false,
   onPrevPage,
   onNextPage,
@@ -117,15 +119,20 @@ export function SliderView({
   // Sizing identical to comfortable gallery & single-page flipbook view:
   const isMobile = forceMobile || containerDimensions.width < 640;
 
-  // Generous side margins on desktop/laptop, comfortable safe margins on mobile
-  const availW = isMobile
-    ? Math.max(260, isLandscape ? containerDimensions.width - 8 : containerDimensions.width - 20)
-    : Math.max(260, Math.min(containerDimensions.width * 0.90, containerDimensions.width - 64));
+  // Generous side margins on desktop/laptop, comfortable safe margins on mobile,
+  // and side-rail clearance on compact mobile landscape
+  const availW = isCompactLandscape
+    ? Math.max(220, containerDimensions.width - 120)
+    : isMobile
+      ? Math.max(260, isLandscape ? containerDimensions.width - 8 : containerDimensions.width - 20)
+      : Math.max(260, Math.min(containerDimensions.width * 0.90, containerDimensions.width - 64));
 
-  // Bottom clearance: 108px on desktop, 76px on mobile ensures toolbar NEVER overlaps bottom content
-  const availH = Math.max(200, containerDimensions.height - (isMobile ? 76 : 108));
+  // Bottom clearance: 108px on desktop, 76px on mobile portrait, 24px on compact landscape (side rails)
+  const availH = isCompactLandscape
+    ? Math.max(160, containerDimensions.height - 24)
+    : Math.max(200, containerDimensions.height - (isMobile ? 76 : 108));
 
-  let targetH = Math.min(availH, isLandscape ? 560 : 700);
+  let targetH = Math.min(availH, isCompactLandscape ? availH : isLandscape ? 560 : 700);
   let targetW = targetH * pageRatio;
 
   if (targetW > availW) {
@@ -162,8 +169,8 @@ export function SliderView({
       ref={containerRef}
       className="relative w-full h-full flex flex-col items-center justify-center p-2 sm:p-4 md:p-6 overflow-hidden select-none"
     >
-      {/* Floating Auto-Slider Control Pill */}
-      {pages.length > 1 && onToggleAutoSlide && (
+      {/* Floating Auto-Slider Control Pill (moved to bottom-left rail in compact landscape) */}
+      {!isCompactLandscape && pages.length > 1 && onToggleAutoSlide && (
         <div className="absolute top-3 sm:top-5 z-20 flex items-center justify-center pointer-events-auto">
           <button
             type="button"
@@ -197,10 +204,15 @@ export function SliderView({
         <button
           type="button"
           onClick={onPrevPage}
-          className="absolute left-2 sm:left-6 z-20 h-10 w-10 md:h-12 md:w-12 rounded-full bg-black/40 hover:bg-black/70 text-white flex items-center justify-center backdrop-blur-md shadow-xl transition-all transform hover:scale-110 active:scale-95 border border-white/20"
+          className={cn(
+            'absolute z-20 rounded-full bg-black/40 hover:bg-black/70 text-white flex items-center justify-center backdrop-blur-md shadow-xl transition-all transform hover:scale-110 active:scale-95 border border-white/20',
+            isCompactLandscape
+              ? 'left-2.5 h-9 w-9'
+              : 'left-2 sm:left-6 h-10 w-10 md:h-12 md:w-12'
+          )}
           title="Previous Page"
         >
-          <ChevronLeft className="h-6 w-6" />
+          <ChevronLeft className={isCompactLandscape ? 'h-4 w-4' : 'h-6 w-6'} />
         </button>
       )}
 
@@ -208,10 +220,15 @@ export function SliderView({
         <button
           type="button"
           onClick={onNextPage}
-          className="absolute right-2 sm:right-6 z-20 h-10 w-10 md:h-12 md:w-12 rounded-full bg-black/40 hover:bg-black/70 text-white flex items-center justify-center backdrop-blur-md shadow-xl transition-all transform hover:scale-110 active:scale-95 border border-white/20"
+          className={cn(
+            'absolute z-20 rounded-full bg-black/40 hover:bg-black/70 text-white flex items-center justify-center backdrop-blur-md shadow-xl transition-all transform hover:scale-110 active:scale-95 border border-white/20',
+            isCompactLandscape
+              ? 'right-2.5 h-9 w-9'
+              : 'right-2 sm:right-6 h-10 w-10 md:h-12 md:w-12'
+          )}
           title="Next Page"
         >
-          <ChevronRight className="h-6 w-6" />
+          <ChevronRight className={isCompactLandscape ? 'h-4 w-4' : 'h-6 w-6'} />
         </button>
       )}
 
@@ -275,7 +292,7 @@ export function SliderView({
       </div>
 
       {/* Minimalist Mobile Landscape Hint */}
-      {isMobile && isLandscape && zoom <= 1.0 && (
+      {!isCompactLandscape && isMobile && isLandscape && zoom <= 1.0 && (
         <div className="flex items-center justify-center gap-1.5 mt-3 text-[11px] text-current opacity-60 font-medium select-none pointer-events-none transition-opacity">
           <Smartphone className="h-3.5 w-3.5 rotate-90 shrink-0 opacity-80" />
           <span>Rotate phone for full-width • Double-tap to zoom</span>

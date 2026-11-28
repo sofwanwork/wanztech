@@ -8,7 +8,10 @@ import {
 } from '@/lib/types/pamphlets';
 import { PAMPHLET_THEMES, DEFAULT_PAMPHLET_THEME } from '@/lib/pamphlets/themes';
 import { playPageTurnSound, getPamphletOrientation } from '@/lib/pamphlets/utils';
-import { resolveIsTwoPageSpread } from '@/lib/pamphlets/flip-geometry';
+import {
+  resolveIsTwoPageSpread,
+  resolveIsCompactMobileLandscape,
+} from '@/lib/pamphlets/flip-geometry';
 import { PamphletToolbar } from './toolbar';
 import { ThumbnailsStrip } from './thumbnails-strip';
 import { FlipbookView, FlipbookViewRef } from './flipbook-view';
@@ -62,6 +65,7 @@ export function PamphletViewer({
 
   // Sync viewport/container dimensions deterministically after hydration (supports mobile rotate)
   React.useEffect(() => {
+    let orientationTimer: ReturnType<typeof setTimeout> | null = null;
     const updateViewport = () => {
       if (forceMobile && containerRef.current) {
         const { clientWidth, clientHeight } = containerRef.current;
@@ -72,9 +76,14 @@ export function PamphletViewer({
       }
       setViewportSize({ width: window.innerWidth, height: window.innerHeight });
     };
+    const handleOrientationChange = () => {
+      updateViewport();
+      if (orientationTimer) clearTimeout(orientationTimer);
+      orientationTimer = setTimeout(updateViewport, 120);
+    };
     updateViewport();
     window.addEventListener('resize', updateViewport);
-    window.addEventListener('orientationchange', updateViewport);
+    window.addEventListener('orientationchange', handleOrientationChange);
     const ro =
       forceMobile && containerRef.current
         ? new ResizeObserver(() => updateViewport())
@@ -83,11 +92,35 @@ export function PamphletViewer({
       ro.observe(containerRef.current);
     }
     return () => {
+      if (orientationTimer) clearTimeout(orientationTimer);
       window.removeEventListener('resize', updateViewport);
-      window.removeEventListener('orientationchange', updateViewport);
+      window.removeEventListener('orientationchange', handleOrientationChange);
       ro?.disconnect();
     };
   }, [forceMobile]);
+
+  const isCompactLandscape = React.useMemo(() => {
+    return resolveIsCompactMobileLandscape({
+      viewportWidth: viewportSize.width,
+      viewportHeight: viewportSize.height,
+      forceMobile,
+    });
+  }, [forceMobile, viewportSize.width, viewportSize.height]);
+
+  const isMobileViewport = forceMobile || viewportSize.width < 1024;
+  const isLandscapeViewport = viewportSize.width > viewportSize.height;
+  const prevLandscapeViewportRef = React.useRef<boolean | null>(null);
+
+  // Reset zoom cleanly when user rotates phone between portrait and landscape
+  React.useEffect(() => {
+    if (
+      prevLandscapeViewportRef.current !== null &&
+      prevLandscapeViewportRef.current !== isLandscapeViewport
+    ) {
+      setZoom(1);
+    }
+    prevLandscapeViewportRef.current = isLandscapeViewport;
+  }, [isLandscapeViewport]);
 
   const pages = React.useMemo(() => {
     return Array.isArray(pamphlet.pages) ? pamphlet.pages : [];
@@ -169,14 +202,15 @@ export function PamphletViewer({
     handlePageChange(Math.max(1, currentPage - 1));
   }, [currentPage, displayMode, handlePageChange]);
 
-  // Zoom handlers
+  // Zoom handlers (snappy 25% steps up to 300% for crisp dense-PDF reading on mobile & desktop)
   const handleZoomIn = React.useCallback(() => {
-    setZoom((prev) => Math.min(2.5, +(prev + 0.15).toFixed(2)));
+    setZoom((prev) => Math.min(3, +(prev + 0.25).toFixed(2)));
   }, []);
 
   const handleZoomOut = React.useCallback(() => {
-    setZoom((prev) => Math.max(0.6, +(prev - 0.15).toFixed(2)));
-  }, []);
+    const minZoom = isMobileViewport ? 1 : 0.6;
+    setZoom((prev) => Math.max(minZoom, +(prev - 0.25).toFixed(2)));
+  }, [isMobileViewport]);
 
   const handleZoomReset = React.useCallback(() => {
     setZoom(1);
@@ -252,11 +286,11 @@ export function PamphletViewer({
       ref={containerRef}
       className={cn(
         'relative w-full overflow-hidden flex flex-col transition-colors duration-500 font-sans',
-        previewMode ? 'h-full' : 'h-screen min-h-[100dvh]',
+        previewMode ? 'h-full' : 'h-screen supports-[height:100dvh]:h-[100dvh]',
         themeObj.bgClass
       )}
     >
-      {/* Top and Bottom Controls */}
+      {/* Top and Bottom Controls (switches to floating side rails in compact mobile landscape) */}
       <PamphletToolbar
         pamphlet={pamphlet}
         currentPage={currentPage}
@@ -268,6 +302,7 @@ export function PamphletViewer({
         isFullscreen={isFullscreen}
         showThumbnails={showThumbnails}
         isTwoPageSpread={isTwoPageSpread}
+        isCompactLandscape={isCompactLandscape}
         forceMobile={forceMobile}
         onPageChange={handlePageChange}
         onNextPage={handleNextPage}
@@ -285,7 +320,7 @@ export function PamphletViewer({
       />
 
       {/* Main Content Area */}
-      <main className="relative flex-1 w-full h-full overflow-hidden flex items-center justify-center">
+      <main className="relative flex-1 w-full h-full min-h-0 overflow-hidden flex items-center justify-center">
         {pages.length === 0 ? (
           <div className="flex flex-col items-center justify-center p-8 text-center max-w-md mx-auto">
             <div className="h-16 w-16 rounded-2xl bg-primary/10 border border-primary/20 flex items-center justify-center text-primary mb-4 shadow-lg">
@@ -306,6 +341,7 @@ export function PamphletViewer({
                 zoom={zoom}
                 orientation={orientation}
                 isTwoPageSpread={isTwoPageSpread}
+                isCompactLandscape={isCompactLandscape}
                 forceMobile={forceMobile}
                 onPrevPage={handlePrevPage}
                 onNextPage={handleNextPage}
@@ -321,6 +357,7 @@ export function PamphletViewer({
                 currentPage={currentPage}
                 zoom={zoom}
                 orientation={orientation}
+                isCompactLandscape={isCompactLandscape}
                 forceMobile={forceMobile}
                 onPrevPage={() => handlePageChange(Math.max(1, currentPage - 1))}
                 onNextPage={() =>
@@ -350,6 +387,7 @@ export function PamphletViewer({
         currentPage={currentPage}
         theme={theme}
         orientation={orientation}
+        isCompactLandscape={isCompactLandscape}
         isOpen={showThumbnails}
         onClose={() => setShowThumbnails(false)}
         onSelectPage={(pageNum) => {
