@@ -1,4 +1,6 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi, afterEach } from 'vitest';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
@@ -20,6 +22,15 @@ import {
   PDF_LIB_SRC,
   PDF_WORKER_SRC,
 } from '@/lib/pamphlets/pdf-import';
+import {
+  sanitizePdfDownloadUrl,
+  buildPamphletPdfFilename,
+  isSupabaseStorageUrl,
+  canDirectFetchPdf,
+  buildSupabaseForcedDownloadUrl,
+  downloadPamphletPdf,
+} from '@/lib/pamphlets/pdf-download';
+import { PamphletToolbar } from '@/components/pamphlet/viewer/toolbar';
 import { PAMPHLET_THEMES, DEFAULT_PAMPHLET_THEME } from '@/lib/pamphlets/themes';
 import { mapPamphletFromRow } from '@/lib/storage/pamphlets';
 import { PamphletTheme, PamphletPageItem } from '@/lib/types/pamphlets';
@@ -813,6 +824,253 @@ describe('E-Pamphlet — Mobile Landscape Side-Rail Readability & Touch Zoom Geo
     ).toEqual({ primary: '3', total: '6' });
   });
 });
+
+describe('E-Pamphlet — PDF Download Helpers & Security Validation', () => {
+  it('sanitizes valid PDF URLs and blocks unsafe schemes or malformed strings', () => {
+    expect(
+      sanitizePdfDownloadUrl(
+        '  https://abc.supabase.co/storage/v1/object/public/certificate_backgrounds/u1/doc.pdf  '
+      )
+    ).toBe('https://abc.supabase.co/storage/v1/object/public/certificate_backgrounds/u1/doc.pdf');
+    expect(sanitizePdfDownloadUrl('http://localhost:3000/files/sample.pdf')).toBe(
+      'http://localhost:3000/files/sample.pdf'
+    );
+    expect(sanitizePdfDownloadUrl('/files/program.pdf')).toBe('/files/program.pdf');
+
+    // Unsafe or invalid inputs must return null
+    expect(sanitizePdfDownloadUrl('')).toBeNull();
+    expect(sanitizePdfDownloadUrl('   ')).toBeNull();
+    expect(sanitizePdfDownloadUrl(null)).toBeNull();
+    expect(sanitizePdfDownloadUrl(undefined)).toBeNull();
+    expect(sanitizePdfDownloadUrl('javascript:alert(1)')).toBeNull();
+    expect(sanitizePdfDownloadUrl('data:text/html,<script>alert(1)</script>')).toBeNull();
+    expect(sanitizePdfDownloadUrl('//evil.example.com/file.pdf')).toBeNull();
+    expect(sanitizePdfDownloadUrl('not-a-valid-url')).toBeNull();
+  });
+
+  it('builds clean, cross-OS safe PDF filenames with fallbacks and no duplicate .pdf extension', () => {
+    expect(buildPamphletPdfFilename('test', 'test')).toBe('test.pdf');
+    expect(buildPamphletPdfFilename('Annual Report 2026: Day 1 / Final', 'annual-report')).toBe(
+      'Annual-Report-2026-Day-1-Final.pdf'
+    );
+    expect(buildPamphletPdfFilename('already-named.PDF', 'fallback')).toBe('already-named.pdf');
+    expect(buildPamphletPdfFilename('   ', 'hari-guru-2026')).toBe('hari-guru-2026.pdf');
+    expect(buildPamphletPdfFilename('<>:"/\\|?*', 'my-book')).toBe('my-book.pdf');
+    expect(buildPamphletPdfFilename('', '')).toBe('program-book.pdf');
+
+    const longName = buildPamphletPdfFilename('A'.repeat(120), 'slug');
+    expect(longName.endsWith('.pdf')).toBe(true);
+    expect(longName.length).toBeLessThanOrEqual(84);
+  });
+
+  it('identifies CSP-safe direct fetch URLs and appends Supabase forced-download query params cleanly', () => {
+    const supabasePdf =
+      'https://xyzproj.supabase.co/storage/v1/object/public/certificate_backgrounds/uid/pamphlet_1.pdf';
+    const externalDrive = 'https://drive.google.com/file/d/12345/view';
+
+    expect(isSupabaseStorageUrl(supabasePdf)).toBe(true);
+    expect(isSupabaseStorageUrl('http://xyzproj.supabase.co/storage/v1/object/public/a.pdf')).toBe(
+      false
+    );
+    expect(isSupabaseStorageUrl(externalDrive)).toBe(false);
+
+    // Direct fetch allowed only for same-origin and Supabase Storage (matches strict connect-src CSP)
+    expect(canDirectFetchPdf(supabasePdf, 'https://www.klikform.com')).toBe(true);
+    expect(canDirectFetchPdf('/downloads/book.pdf', 'https://www.klikform.com')).toBe(true);
+    expect(
+      canDirectFetchPdf('https://www.klikform.com/book.pdf', 'https://www.klikform.com')
+    ).toBe(true);
+    expect(canDirectFetchPdf(externalDrive, 'https://www.klikform.com')).toBe(false);
+
+    // Supabase forced download query parameter preserves URL integrity
+    const forced = buildSupabaseForcedDownloadUrl(supabasePdf, 'test.pdf');
+    expect(forced).toBe(`${supabasePdf}?download=test.pdf`);
+    expect(buildSupabaseForcedDownloadUrl(externalDrive, 'test.pdf')).toBe(externalDrive);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it('downloads Supabase PDFs via blob with clean filename, falls back cleanly on fetch failure, and opens external PDFs without fetch (CSP-safe)', async () => {
+    const clickedAnchors: Array<{
+      href: string;
+      download: string;
+      target: string;
+      rel: string;
+    }> = [];
+
+    const mockDocument = {
+      createElement: () => {
+        const el = {
+          href: '',
+          download: '',
+          target: '',
+          rel: '',
+          style: { display: '' },
+          click: () => {
+            clickedAnchors.push({
+              href: el.href,
+              download: el.download,
+              target: el.target,
+              rel: el.rel,
+            });
+          },
+        };
+        return el;
+      },
+      body: {
+        appendChild: () => {},
+        removeChild: () => {},
+      },
+    };
+
+    const createObjectURL = vi.fn(() => 'blob:https://www.klikform.com/fake-pdf');
+    const revokeObjectURL = vi.fn();
+    vi.stubGlobal('window', {
+      location: { origin: 'https://www.klikform.com' },
+      setTimeout: vi.fn(),
+    });
+    vi.stubGlobal('document', mockDocument);
+    vi.spyOn(URL, 'createObjectURL').mockImplementation(createObjectURL);
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(revokeObjectURL);
+
+    // 1. Supabase Storage PDF succeeds via direct Blob download
+    const supabasePdf =
+      'https://xyzproj.supabase.co/storage/v1/object/public/certificate_backgrounds/uid/pamphlet_1.pdf';
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      headers: new Headers({ 'content-type': 'application/pdf' }),
+      blob: async () => new Blob(['%PDF-1.4 mock'], { type: 'application/pdf' }),
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const blobRes = await downloadPamphletPdf({
+      url: supabasePdf,
+      title: 'test',
+      slug: 'test',
+    });
+    expect(blobRes).toEqual({ ok: true, method: 'blob', filename: 'test.pdf' });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(clickedAnchors[0]).toEqual({
+      href: 'blob:https://www.klikform.com/fake-pdf',
+      download: 'test.pdf',
+      target: '',
+      rel: '',
+    });
+
+    // 2. Supabase Storage PDF falls back to ?download=test.pdf if fetch fails
+    fetchMock.mockRejectedValueOnce(new Error('network error'));
+    const fallbackRes = await downloadPamphletPdf({
+      url: supabasePdf,
+      title: 'test',
+      slug: 'test',
+    });
+    expect(fallbackRes).toEqual({ ok: true, method: 'fallback', filename: 'test.pdf' });
+    expect(clickedAnchors[1]).toEqual({
+      href: `${supabasePdf}?download=test.pdf`,
+      download: 'test.pdf',
+      target: '_blank',
+      rel: 'noopener noreferrer',
+    });
+
+    // 3. External third-party link (Google Drive) skips fetch (respects strict connect-src CSP)
+    fetchMock.mockClear();
+    const externalUrl = 'https://drive.google.com/file/d/abc123/view';
+    const extRes = await downloadPamphletPdf({
+      url: externalUrl,
+      title: 'Annual Book',
+      slug: 'annual-book',
+    });
+    expect(extRes).toEqual({ ok: true, method: 'external', filename: 'Annual-Book.pdf' });
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(clickedAnchors[2]).toEqual({
+      href: externalUrl,
+      download: 'Annual-Book.pdf',
+      target: '_blank',
+      rel: 'noopener noreferrer',
+    });
+
+    // 4. Unsafe URL is rejected cleanly
+    const unsafeRes = await downloadPamphletPdf({
+      url: 'javascript:alert(1)',
+      title: 'test',
+      slug: 'test',
+    });
+    expect(unsafeRes).toEqual({ ok: false, method: 'none' });
+  });
+
+  it('renders the Download PDF button in PamphletToolbar only when a valid pdfUrl is present (standard & compact landscape)', () => {
+    const basePamphlet = getSamplePamphlet();
+    const baseProps = {
+      currentPage: 1,
+      totalPages: 4,
+      displayMode: 'flipbook' as const,
+      theme: 'light' as const,
+      zoom: 1,
+      soundEnabled: false,
+      isFullscreen: false,
+      showThumbnails: false,
+      isTwoPageSpread: true,
+      onPageChange: () => {},
+      onDisplayModeChange: () => {},
+      onThemeChange: () => {},
+      onZoomIn: () => {},
+      onZoomOut: () => {},
+      onZoomReset: () => {},
+      onToggleSound: () => {},
+      onToggleFullscreen: () => {},
+      onToggleThumbnails: () => {},
+    };
+
+    const validPdfUrl =
+      'https://xyzproj.supabase.co/storage/v1/object/public/certificate_backgrounds/u1/test.pdf';
+
+    // With PDF (standard header) -> button rendered
+    const withPdfHtml = renderToStaticMarkup(
+      React.createElement(PamphletToolbar, {
+        ...baseProps,
+        pamphlet: { ...basePamphlet, pdfUrl: validPdfUrl },
+        isCompactLandscape: false,
+      })
+    );
+    expect(withPdfHtml).toContain('data-testid="pamphlet-download-pdf-btn"');
+    expect(withPdfHtml).toContain('aria-label="Download PDF"');
+
+    // With PDF (compact mobile landscape side rail) -> button rendered
+    const withPdfCompactHtml = renderToStaticMarkup(
+      React.createElement(PamphletToolbar, {
+        ...baseProps,
+        pamphlet: { ...basePamphlet, pdfUrl: validPdfUrl },
+        isCompactLandscape: true,
+      })
+    );
+    expect(withPdfCompactHtml).toContain('data-testid="pamphlet-download-pdf-btn"');
+    expect(withPdfCompactHtml).toContain('aria-label="Download PDF"');
+
+    // Without PDF (image-only pamphlet) -> button hidden
+    const noPdfHtml = renderToStaticMarkup(
+      React.createElement(PamphletToolbar, {
+        ...baseProps,
+        pamphlet: { ...basePamphlet, pdfUrl: '' },
+        isCompactLandscape: false,
+      })
+    );
+    expect(noPdfHtml).not.toContain('data-testid="pamphlet-download-pdf-btn"');
+
+    // Unsafe PDF URL -> button hidden
+    const unsafePdfHtml = renderToStaticMarkup(
+      React.createElement(PamphletToolbar, {
+        ...baseProps,
+        pamphlet: { ...basePamphlet, pdfUrl: 'javascript:alert(1)' },
+        isCompactLandscape: false,
+      })
+    );
+    expect(unsafePdfHtml).not.toContain('data-testid="pamphlet-download-pdf-btn"');
+  });
+});
+
 
 
 

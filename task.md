@@ -1,3 +1,31 @@
+# Penambahan Butang Muat Turun PDF Langsung pada Pemapar E-Pamphlet (`PamphletToolbar`) ✅ SELESAI
+
+**Konteks & Permintaan Pengguna**:
+- Pengguna berkongsi tangkapan skrin pemapar E-Pamphlet (`test`, dokumen PDF 4 halaman) pada paparan desktop dan meminta: *"tambah satu button download utk yg pdf"*.
+- Sebelum ini, pautan muat turun PDF asal (`Download Original PDF`) tersembunyi di dalam menu pop-over **Share** (`Share2`) dan menggunakan `window.open(pdfUrl, '_blank')` (membuka tab pratonton mentah tanpa memuat turun terus dengan nama fail kemas).
+
+### Pelan Tindakan Pelaksanaan
+- [x] 1. **Utiliti Muat Turun PDF Selamat & Patuh CSP ([lib/pamphlets/pdf-download.ts](file:///c:/Users/Sofwan/Desktop/klikform/lib/pamphlets/pdf-download.ts))**:
+  - Bina pembantu tulen teruji: `sanitizePdfDownloadUrl` (menyekat `javascript:`, `data:`, `//`, dan URL tidak sah), `buildPamphletPdfFilename` (menjana nama `.pdf` kemas rentas OS tanpa `.pdf.pdf` berganda), `isSupabaseStorageUrl`, `canDirectFetchPdf` (mematuhi `connect-src` CSP `'self'` & `*.supabase.co`/`*.supabase.in`), `buildSupabaseForcedDownloadUrl` (`?download=<filename>`), dan `downloadPamphletPdf`.
+  - Bagi PDF Supabase Storage / asal sama: muat turun terus melalui `fetch` → `Blob` dengan nama fail bersih (`<tajuk>.pdf`) berserta sandaran automatik ke `?download=<filename>`. Bagi pautan luaran (cth. Google Drive): buka melalui pautan selamat tanpa melanggar CSP `connect-src`.
+- [x] 2. **Butang `Download PDF` Langsung pada Bar Alat Pemapar ([components/pamphlet/viewer/toolbar.tsx](file:///c:/Users/Sofwan/Desktop/klikform/components/pamphlet/viewer/toolbar.tsx), [app/(dashboard)/pamphlet-builder/[id]/client.tsx](file:///c:/Users/Sofwan/Desktop/klikform/app/(dashboard)/pamphlet-builder/[id]/client.tsx))**:
+  - Paparkan butang **`Download PDF`** (`data-testid="pamphlet-download-pdf-btn"`) hanya apabila e-pamphlet mempunyai pautan PDF sah (`hasPdf`) — disembunyikan secara automatik untuk e-pamphlet berasaskan imej sahaja:
+    - **Desktop**: butang berbingkai `Download PDF` sejajar dengan `Flipbook` (`h-8 rounded-lg border border-current/15 px-2.5 text-xs gap-1.5`) lengkap dengan penunjuk memuatkan `Downloading...` dan toast maklum balas.
+    - **Mobile Menegak (*Portrait*)**: butang ikon kompak `32×32px` bersebelahan mod paparan tanpa melimpah (`overflowX: false`).
+    - **Mobile Melintang (*Compact Landscape*)**: butang ikon `28×28px` di rel sisi kanan atas di antara mod paparan dan kongsi (sifar pertindihan).
+  - Naik taraf item `Download Original PDF` di dalam menu **Share** untuk berkongsi pengendali muat turun yang sama, kemas kini teks panduan di tab **Details** E-Pamphlet Builder, dan tambah amaran tidak menyekat jika muat naik fail PDF asal ke storan gagal.
+- [x] 3. **Ujian Unit, Komponen & Pengesahan Pelayar Sebenar ([tests/pamphlet.test.ts](file:///c:/Users/Sofwan/Desktop/klikform/tests/pamphlet.test.ts))**:
+  - Tambah 5 ujian baharu merangkumi sanitasi URL, penamaan fail `.pdf`, pengesanan CSP/Supabase `?download=`, kesemua 4 laluan `downloadPamphletPdf`, serta semakan render SSR `PamphletToolbar` (ada PDF vs tanpa PDF vs URL tidak sah, termasuk mod melintang kompak) — **46/46** lulus dalam `tests/pamphlet.test.ts`, **551/551** lulus merentas 53 fail suite.
+  - Jalankan `npm run typecheck` (0 ralat), `npm run lint` (0 ralat), dan `npm test` (551/551 lulus).
+  - Sahkan secara langsung di pelayar Chrome pada `http://localhost:3000/p/test` & `http://localhost:3000/flipbook`: Desktop `1280×800` (butang `Download PDF` kemas, klik berjaya memuat turun `application/pdf` `200 OK` dengan toast `PDF downloaded!` dan **0 ralat konsol**), Mobile Menegak `390×844` (`overflowX: false`), Mobile Melintang `667×375` (rel sisi kemas, sifar pertindihan), dan `/flipbook` (tanpa PDF — butang tidak dipaparkan).
+- [x] 4. **Dokumentasi**:
+  - Kemas kini `task.md` dan `memory.md`.
+
+### Seksyen Reviu
+- **Muat Turun PDF 1-Klik Khusus untuk Dokumen PDF**: Pemapar E-Pamphlet kini memaparkan butang **`Download PDF`** terus di bar alat utama (desktop, mudah alih menegak, dan rel sisi mudah alih melintang) khusus apabila dokumen mempunyai fail/pautan PDF, memuat turun fail terus dengan nama yang kemas tanpa menjejaskan e-pamphlet berasaskan imej atau polisi CSP.
+
+---
+
 # Pembaikan Kebolehbacaan Mobile Landscape & Zum Sentuhan 3D Flipbook (`PamphletViewer`) ✅ SELESAI
 
 **Konteks & Laporan Pengguna**:

@@ -1,5 +1,27 @@
 # Project Memory
 
+## Penambahan Butang Muat Turun PDF Langsung pada Pemapar E-Pamphlet (`PamphletToolbar`) - 2026-12-02
+
+- **Konteks & Permintaan Pengguna**:
+  - Pengguna berkongsi tangkapan skrin pemapar E-Pamphlet (`test`, 4 halaman PDF) pada paparan desktop dan meminta: *"tambah satu button download utk yg pdf"*.
+  - Sebelum ini, opsyen `Download Original PDF` hanya tersembunyi di dalam pop-over **Share** (`Share2`) dan menggunakan `window.open(pdfUrl, '_blank')`.
+- **Tindakan Pelaksanaan**:
+  1. `lib/pamphlets/pdf-download.ts`:
+     - Membina modul tulen teruji (`sanitizePdfDownloadUrl`, `buildPamphletPdfFilename`, `isSupabaseStorageUrl`, `canDirectFetchPdf`, `buildSupabaseForcedDownloadUrl`, dan `downloadPamphletPdf`) yang menyekat skema tidak selamat, menjana nama fail `.pdf` bersih, memuat turun fail Supabase Storage / asal sama terus sebagai `Blob` (dengan sandaran `?download=<filename>`), serta membuka pautan PDF luaran (cth. Google Drive) secara selamat tanpa melanggar CSP `connect-src`.
+  2. `components/pamphlet/viewer/toolbar.tsx`:
+     - Menambah butang **`Download PDF`** langsung (`data-testid="pamphlet-download-pdf-btn"`) khusus untuk e-pamphlet yang mempunyai pautan PDF sah (`hasPdf`): butang berbingkai `Download PDF` sejajar dengan `Flipbook` pada desktop (`h-8 rounded-lg border border-current/15`), ikon `32×32px` pada telefon menegak, dan ikon `28×28px` dalam rel sisi kanan atas pada telefon melintang kompak (`isCompactLandscape`), lengkap dengan keadaan memuatkan `Loader2` dan toast status.
+     - Menyelaraskan butang `Download Original PDF` dalam menu **Share** kepada pengendali `handleDownloadPdf` yang sama.
+  3. `app/(dashboard)/pamphlet-builder/[id]/client.tsx`:
+     - Mengemas kini teks panduan ruangan **Original PDF File Link** di tab Details dan menambah log/amaran tidak menyekat jika muat naik fail PDF asal ke storan gagal.
+  4. `tests/pamphlet.test.ts`:
+     - Menambah 5 ujian unit & render SSR `PamphletToolbar` bagi sanitasi URL, penamaan fail, pengesanan CSP/Supabase, kesemua laluan `downloadPamphletPdf`, serta pemaparan bersyarat butang `Download PDF` (46/46 lulus dalam `tests/pamphlet.test.ts`).
+- **Status Ujian & Pengesahan**:
+  - `npm run typecheck`: 0 ralat (`tsc --noEmit`).
+  - `npm run lint`: 0 ralat (`eslint .`).
+  - `npm test`: 551/551 lulus merentas 53 fail suite (`vitest run`).
+  - Pengesahan pelayar Chrome sebenar (`http://localhost:3000/p/test` & `http://localhost:3000/flipbook`, **0 ralat konsol**): Desktop `1280×800` (butang `Download PDF` terpapar kemas, klik memuat turun `application/pdf` `200 OK` dengan toast `PDF downloaded!`), Mobile Menegak `390×844` (`overflowX: false`), Mobile Melintang `667×375` (rel sisi bebas pertindihan), dan `/flipbook` (imej sahaja — butang tidak muncul).
+
+
 ## Pembaikan Kebolehbacaan Mobile Landscape & Zum Sentuhan 3D Flipbook (`PamphletViewer`) - 2026-11-29
 
 - **Punca Isu & Laporan Pengguna**:
@@ -25,6 +47,7 @@
   - `npm test`: 546/546 lulus merentas 53 fail suite (`vitest run`).
   - `npm run build`: Binaan produksi Next.js 16.2.6 Turbopack berjaya sepenuhnya (36 halaman statik + semua laluan dinamik).
   - Pengesahan pelayar Chrome sebenar (`http://localhost:3005/flipbook`, `0` ralat konsol): `844×390` (`486×364`, zum `200%` aktif, laci `Page List` kemas), `667×375` (`466×349`, sifar pertindihan rel sisi), `390×844` (`370×555` + kawalan zum bawah), dan `1280×800` (`774×580`, tiada regresi).
+- **Vercel Production Deployment (2026-11-29)**: Deployment `dpl_7LPtPr8UoDRQ3eJHgjYqGo1HrAe7` pushed live to `https://www.klikform.com` (`https://klikform-39rgfqw9g-sofwan-jailanis-projects.vercel.app`). Commit `640816a` active on `origin/master`.
 
 
 ## Penyelarasan Saiz Butang Pengepala E-Pamphlet Builder (`PamphletBuilderClient`) - 2026-11-24

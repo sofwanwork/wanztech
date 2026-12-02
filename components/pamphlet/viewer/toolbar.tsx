@@ -25,6 +25,7 @@ import {
   MessageCircle,
   Play,
   Pause,
+  Loader2,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
@@ -42,6 +43,10 @@ import {
   formatFlipbookPageLabel,
   formatCompactPageCounter,
 } from '@/lib/pamphlets/flip-geometry';
+import {
+  downloadPamphletPdf,
+  sanitizePdfDownloadUrl,
+} from '@/lib/pamphlets/pdf-download';
 import { cn } from '@/lib/utils';
 import { toast } from 'sonner';
 
@@ -101,9 +106,15 @@ export function PamphletToolbar({
   onToggleAutoSlide,
 }: ToolbarProps) {
   const [copied, setCopied] = React.useState(false);
+  const [isDownloadingPdf, setIsDownloadingPdf] = React.useState(false);
   const [isDesktop, setIsDesktop] = React.useState(false);
   const isMobileLayout = forceMobile || !isDesktop;
   const themeObj = PAMPHLET_THEMES[theme] || PAMPHLET_THEMES[DEFAULT_PAMPHLET_THEME];
+  const safePdfUrl = React.useMemo(
+    () => sanitizePdfDownloadUrl(pamphlet.pdfUrl),
+    [pamphlet.pdfUrl]
+  );
+  const hasPdf = Boolean(safePdfUrl);
 
   React.useEffect(() => {
     const checkIsDesktop = () => setIsDesktop(window.innerWidth >= 1024);
@@ -111,6 +122,33 @@ export function PamphletToolbar({
     window.addEventListener('resize', checkIsDesktop);
     return () => window.removeEventListener('resize', checkIsDesktop);
   }, []);
+
+  const handleDownloadPdf = React.useCallback(async () => {
+    if (!safePdfUrl || isDownloadingPdf) return;
+    setIsDownloadingPdf(true);
+    const toastId = toast.loading('Preparing PDF download...');
+    try {
+      const result = await downloadPamphletPdf({
+        url: safePdfUrl,
+        title: pamphlet.title,
+        slug: pamphlet.slug,
+      });
+      if (result.ok) {
+        toast.success(
+          result.method === 'blob'
+            ? 'PDF downloaded!'
+            : 'Opening PDF for download...',
+          { id: toastId }
+        );
+      } else {
+        toast.error('PDF file link is not available.', { id: toastId });
+      }
+    } catch {
+      toast.error('Failed to download PDF. Please try again.', { id: toastId });
+    } finally {
+      setIsDownloadingPdf(false);
+    }
+  }, [safePdfUrl, isDownloadingPdf, pamphlet.title, pamphlet.slug]);
 
   const handleCopyLink = () => {
     if (typeof window === 'undefined') return;
@@ -208,14 +246,19 @@ export function PamphletToolbar({
         )}
         <span>Copy Link</span>
       </button>
-      {pamphlet.pdfUrl && (
+      {hasPdf && (
         <button
           type="button"
-          onClick={() => window.open(pamphlet.pdfUrl, '_blank')}
-          className="w-full flex items-center px-2.5 py-1.5 text-xs rounded-md hover:bg-accent text-left transition-colors"
+          disabled={isDownloadingPdf}
+          onClick={handleDownloadPdf}
+          className="w-full flex items-center px-2.5 py-1.5 text-xs rounded-md hover:bg-accent text-left transition-colors disabled:opacity-50"
         >
-          <Download className="h-4 w-4 mr-2" />
-          <span>Download Original PDF</span>
+          {isDownloadingPdf ? (
+            <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+          ) : (
+            <Download className="h-4 w-4 mr-2" />
+          )}
+          <span>{isDownloadingPdf ? 'Downloading PDF...' : 'Download Original PDF'}</span>
         </button>
       )}
     </>
@@ -400,6 +443,26 @@ export function PamphletToolbar({
               {renderDisplayModeMenu()}
             </PopoverContent>
           </Popover>
+
+          {hasPdf && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              disabled={isDownloadingPdf}
+              onClick={handleDownloadPdf}
+              data-testid="pamphlet-download-pdf-btn"
+              className="h-7 w-7 rounded-lg"
+              title="Download PDF"
+              aria-label="Download PDF"
+            >
+              {isDownloadingPdf ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Download className="h-3.5 w-3.5" />
+              )}
+            </Button>
+          )}
 
           <Popover>
             <PopoverTrigger asChild>
@@ -607,6 +670,35 @@ export function PamphletToolbar({
               {renderDisplayModeMenu()}
             </PopoverContent>
           </Popover>
+
+          {/* Direct Download PDF Button (shown only when pamphlet has a PDF) */}
+          {hasPdf && (
+            <Button
+              type="button"
+              variant="ghost"
+              size={isMobileLayout ? 'icon' : 'sm'}
+              disabled={isDownloadingPdf}
+              onClick={handleDownloadPdf}
+              data-testid="pamphlet-download-pdf-btn"
+              className={cn(
+                'h-8 rounded-lg border border-current/15',
+                isMobileLayout ? 'w-8 p-0' : 'px-2.5 text-xs gap-1.5'
+              )}
+              title="Download PDF"
+              aria-label="Download PDF"
+            >
+              {isDownloadingPdf ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
+              ) : (
+                <Download className="h-3.5 w-3.5 shrink-0" />
+              )}
+              {!isMobileLayout && (
+                <span className="hidden sm:inline whitespace-nowrap">
+                  {isDownloadingPdf ? 'Downloading...' : 'Download PDF'}
+                </span>
+              )}
+            </Button>
+          )}
 
           {/* Theme Popover (Desktop only to prevent mobile clutter) */}
           {!isMobileLayout && (

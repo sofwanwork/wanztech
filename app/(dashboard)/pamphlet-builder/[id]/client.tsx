@@ -144,6 +144,8 @@ export function PamphletBuilderClient({
         } = supabase.storage.from('certificate_backgrounds').getPublicUrl(filePath);
         return publicUrl;
       }
+
+      console.warn('Pamphlet asset storage upload failed:', uploadError.message);
     }
 
     if (!allowDataUrlFallback) {
@@ -253,7 +255,7 @@ export function PamphletBuilderClient({
               });
             }
 
-            // Best-effort: save the original PDF file to storage so "Download Original PDF" works automatically
+            // Best-effort: save the original PDF file to storage so the viewer "Download PDF" button works automatically
             if (!resolvedPdfUrl && user?.id) {
               try {
                 setUploadProgress({ label: 'Linking original PDF for download...', percent: 97 });
@@ -267,9 +269,15 @@ export function PamphletBuilderClient({
                 );
                 if (uploadedPdfUrl) {
                   resolvedPdfUrl = uploadedPdfUrl;
+                } else {
+                  pdfWarnings.push(
+                    `Pages imported, but original "${file.name}" could not be stored automatically. Paste a PDF link in the Details tab to enable Download PDF.`
+                  );
                 }
               } catch {
-                // Non-blocking: rendered flipbook pages are already ready
+                pdfWarnings.push(
+                  `Pages imported, but original "${file.name}" could not be stored automatically. Paste a PDF link in the Details tab to enable Download PDF.`
+                );
               }
             }
           } catch (pdfErr) {
@@ -974,7 +982,7 @@ export function PamphletBuilderClient({
                   className="text-xs font-mono"
                 />
                 <p className="text-[11px] text-muted-foreground">
-                  Automatically filled when you upload a PDF in the Pages tab, or paste a link to show a &ldquo;Download Original PDF&rdquo; button in the viewer sharing menu.
+                  Automatically filled when you upload a PDF in the Pages tab, or paste a link to show a &ldquo;Download PDF&rdquo; button in the viewer toolbar.
                 </p>
               </div>
             </TabsContent>
