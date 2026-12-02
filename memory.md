@@ -20,6 +20,7 @@
   - `npm run lint`: 0 ralat (`eslint .`).
   - `npm test`: 551/551 lulus merentas 53 fail suite (`vitest run`).
   - Pengesahan pelayar Chrome sebenar (`http://localhost:3000/p/test` & `http://localhost:3000/flipbook`, **0 ralat konsol**): Desktop `1280×800` (butang `Download PDF` terpapar kemas, klik memuat turun `application/pdf` `200 OK` dengan toast `PDF downloaded!`), Mobile Menegak `390×844` (`overflowX: false`), Mobile Melintang `667×375` (rel sisi bebas pertindihan), dan `/flipbook` (imej sahaja — butang tidak muncul).
+- **Vercel Production Deployment (2026-12-02)**: Deployment `dpl_EKPrTdrSaLsXagmg3EkEDrb5Kr1S` pushed live to `https://www.klikform.com` (`https://klikform-rg3kchkak-sofwan-jailanis-projects.vercel.app`). Commit `74a8379` active on `origin/master`. Live check: `https://www.klikform.com/p/test` returns `200 OK` with `pamphlet-download-pdf-btn` rendered.
 
 
 ## Pembaikan Kebolehbacaan Mobile Landscape & Zum Sentuhan 3D Flipbook (`PamphletViewer`) - 2026-11-29
